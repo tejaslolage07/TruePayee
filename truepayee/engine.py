@@ -93,6 +93,16 @@ def lookup_domain(domain: str) -> list[dict]:
     return [{**c, "domains": sorted(c["all_domains"])} for c in recs]
 
 
+def brand_record(recs: list[dict], domain: str, vendor_name: str = "") -> dict:
+    """Of several Crustdata records that own a domain, the one most likely to be the brand behind it. In order: the domain
+    is its main domain; its name looks like the domain (blinkit.com -> the record named like "blinkit", not an old brand
+    name or a duplicate page); its name is closest to the vendor's; the oldest id."""
+    d = norm_domain(domain) or ""
+    label = d.split(".")[0]
+    return max(recs, key=lambda r: (r["domain"] == d, name_sim(label, r["name"]) if label else 0.0,
+                                    name_sim(vendor_name, r["name"]) if vendor_name else 0.0, -int(r["id"])))
+
+
 def _group_key(c: dict) -> str:
     return c["domain"] or f"id:{c['id']}"
 
@@ -466,6 +476,11 @@ def _self_check():
     assert g[0]["rollup"] == "Acme: \u20b91.0L confirmed, \u20b91.5L if you approve 1 suggestion", g[0]["rollup"]
     rows[1]["review_status"] = "approved"; rows[1].update(matched_id=1, matched_name="Acme", matched_domain="acme.com")
     assert group(rows, {})[0]["rollup"] == "Acme: \u20b91.5L confirmed (2 entries)"
+    same_domain = [{"id": 5, "name": "Oldname", "domain": "acme.com"}, {"id": 9, "name": "Acme", "domain": "acme.com"},
+                   {"id": 7, "name": "Acme Care", "domain": "acme.com"}, {"id": 8, "name": "acmee", "domain": "acme.com"},
+                   {"id": 3, "name": "Acme", "domain": "acme.co.uk"}]
+    assert brand_record(same_domain, "acme.com", "Oldname Pvt Ltd")["id"] == 9      # not the old name the vendor used
+    assert brand_record(same_domain, "acme.com", "Acmee Ltd")["id"] == 9            # not the misspelt duplicate
     assert is_short("TCS") and is_short("Cred") and not is_short("Nykaa") and not is_short("Sorting Hat")
     print("engine.py self-check OK")
 

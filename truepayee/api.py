@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from truepayee.clean import clean_name, extract_domain
-from truepayee.engine import group, lookup_domain, name_sim, public, resolve, seen_records, summary
+from truepayee.engine import brand_record, group, lookup_domain, public, resolve, seen_records, summary
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = Path(os.environ.get("TRUEPAYEE_STATE_DIR") or ROOT / "state")
@@ -197,10 +197,11 @@ def resolve_review(batch_id: str, row_id: str, choice: str) -> dict:
         if not recs:
             raise ValueError(f"{typed} isn't a company domain in Crustdata, so it can't be approved. "
                              "Check the spelling, or pick one of the suggestions.")
-        vendor = clean_name(row["vendor_name"])
-        # several records can share a domain: prefer the one whose main domain it is, then the closest name
-        pick = max(recs, key=lambda r: (r["domain"] == typed, name_sim(vendor, r["name"]), -int(r["id"])))
-        _approve_row(row, pick, batch_id, f"; typed domain {typed} re-verified in Crustdata")
+        pick = brand_record(recs, typed, clean_name(row["vendor_name"]))
+        note = f"; typed domain {typed} re-verified in Crustdata"
+        if len(recs) > 1:
+            note += f" ({len(recs)} records own it; used the one named like the domain)"
+        _approve_row(row, pick, batch_id, note)
     else:
         options = list(row.get("candidates") or [])
         if row["action"] == "auto_match" and row.get("matched_id") is not None:
