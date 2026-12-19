@@ -14,6 +14,32 @@ and `FINDINGS.md` for notes on the Crustdata API.
 
 Every API response is cached in `cache/`, so re-runs cost no credits. Warm the cache with `run_batch` before a demo.
 
+## Use it from Claude (MCP server)
+
+Three tools, all on the same engine: `clean_vendor_list(csv_text)`, `verify_payee(name, email_or_website, city)` and
+`resolve_review(batch_id, row_id, choice)`.
+
+**Locally, from Claude Code (stdio):**
+
+```bash
+claude mcp add truepayee -- "$PWD/.venv/bin/python" "$PWD/truepayee/mcp_server.py"
+```
+
+**In Claude, as a custom connector (streamable HTTP through a tunnel):**
+
+```bash
+ngrok http 8000                                   # note the https hostname it gives you
+.venv/bin/python -m truepayee.mcp_server --http --port 8000 --public-host <that-hostname>
+```
+
+The server prints the connector URL, `https://<hostname>/mcp/<secret token>`. Add that URL in Claude under
+Settings → Connectors → Add custom connector. The secret path is the only guard: anyone with the URL can spend the
+Crustdata credits. Keep it private and stop ngrok after the demo. The token is in `state/mcp_token`; delete that file
+to get a new one.
+
+**Payment rule:** a company is approved when the vendor's own email or website domain proved it, or when a person
+approved it with `resolve_review`. `verify_payee` says `safe_to_pay: yes` only for a confident match to an approved company.
+
 ## Test data corrections
 
 - **Row 10 (Eternal Limited):** `expected_domain` now accepts `eternal.com` as well as `zomato.com`. Zomato Ltd was renamed
