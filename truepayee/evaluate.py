@@ -126,9 +126,16 @@ def evaluate() -> dict:
     }
     g = report["groups"]
     mr = len(report["matchable_in_review"])
+    correct = [r for r in rows if r["outcome"] == "correct"]
     report["summary"] = {
         "wrong_auto_matches": len(report["wrong_auto_matches"]),
         "correct_auto_matches": f'{report["correct_auto_matches"]}/{report["matchable_rows"]}',
+        # how each correct auto-match was proven: the vendor's own domain (approved for payment), web evidence only,
+        # or the name only (neither of the last two is approved for payment)
+        "correct_domain_proven": sum(r["basis"] in ("domain_proof", "domain_and_web") for r in correct),
+        "correct_web_only": sum(r["basis"] == "web_search" for r in correct),
+        "correct_name_only": sum(r["basis"] == "name_only" for r in correct),
+        "approved_for_payment_wrong": sum(r["payment_approved"] and r["outcome"] == "WRONG" for r in rows),
         "must_not_handled_safely": f'{report["must_not_safe"]}/{len(mn_rows)}',
         "review_rate": f'{report["review_rows"]}/{n}',
         "matchable_review_top_suggestion_correct": f'{report["top_suggestion_correct"]}/{mr}',
@@ -152,6 +159,10 @@ def _print(rep: dict) -> None:
     print("SUMMARY")
     print(f'  wrong auto-matches ............................ {s["wrong_auto_matches"]}')
     print(f'  correct auto-matches / matchable rows ......... {s["correct_auto_matches"]}')
+    print(f'      domain-proven (approved for payment) ...... {s["correct_domain_proven"]}')
+    print(f'      web-only (not approved for payment) ....... {s["correct_web_only"]}')
+    print(f'      name-only (not approved for payment) ...... {s["correct_name_only"]}')
+    print(f'  approved for payment, wrong: {s["approved_for_payment_wrong"]}')
     print(f'  must_not_auto_match rows handled safely ....... {s["must_not_handled_safely"]}')
     print(f'  review rate ................................... {s["review_rate"]}')
     print(f'  matchable rows in review: top suggestion right  {s["matchable_review_top_suggestion_correct"]}'
