@@ -165,11 +165,14 @@ def verify_payee(name: str, email_or_website: str = "", city: str = "") -> dict:
     else:
         safe = "hold"
         reasons.append("Can't verify this payee, so hold the payment for a person")
-    return {"safe_to_pay": safe,
-            "company": r["matched_name"], "crustdata_company_id": r["matched_id"], "domain": r["matched_domain"],
-            "action": r["action"], "matched_by": r["basis"] or None, "confidence": r["confidence"], "reasons": reasons,
-            "suggestions": [{"crustdata_company_id": c["id"], "name": c["name"], "domain": c["domain"]}
-                            for c in r["candidates"][:3]] if not matched else []}
+    out = {"safe_to_pay": safe,
+           "company": r["matched_name"], "crustdata_company_id": r["matched_id"], "domain": r["matched_domain"],
+           "action": r["action"], "matched_by": r["basis"] or None, "confidence": r["confidence"], "reasons": reasons,
+           "suggestions": [{"crustdata_company_id": c["id"], "name": c["name"], "domain": c["domain"]}
+                           for c in r["candidates"][:3]] if not matched else []}
+    if safe == "yes":
+        del out["confidence"]   # a yes rests on the reasons (domain proof or a person's approval), not on a score
+    return out
 
 
 def _approve_row(row: dict, pick: dict, batch_id: str, note: str) -> None:
