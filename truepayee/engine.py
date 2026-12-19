@@ -84,6 +84,15 @@ def _cand(match: dict) -> dict:
             "all_domains": doms - {None}, "crustdata_confidence": match.get("confidence_score")}
 
 
+def lookup_domain(domain: str) -> list[dict]:
+    """Crustdata records that own this exact domain (re-verifies a domain a person typed). Empty when none do."""
+    d = norm_domain(domain)
+    if not d:
+        return []
+    recs = [c for c in map(_cand, cd.identify_domains([d]).get(d, [])) if d in c["all_domains"]]
+    return [{**c, "domains": sorted(c["all_domains"])} for c in recs]
+
+
 def _group_key(c: dict) -> str:
     return c["domain"] or f"id:{c['id']}"
 

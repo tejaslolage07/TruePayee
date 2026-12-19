@@ -3,6 +3,7 @@
     clean_vendor_list(csv_text)                   -> batch_id, per-row decisions, duplicate groups, spend roll-up
     verify_payee(name, email_or_website, city)    -> company, confidence, reasons, safe_to_pay: yes | hold
     resolve_review(batch_id, row_id, choice)      -> a person approves or rejects a row; approved list updated
+                                                     (choice: approve | <crustdata_company_id> | domain:<domain> | reject)
 
 State (gitignored): state/batches/<batch_id>.json and state/approved.json.
 Payment rule: a company is approved when the vendor's own domain proved it in a batch, or a person approved it.
@@ -17,7 +18,8 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-from truepayee.engine import group, public, resolve, seen_records, summary
+from truepayee.clean import clean_name, extract_domain
+from truepayee.engine import group, lookup_domain, name_sim, public, resolve, seen_records, summary
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = Path(os.environ.get("TRUEPAYEE_STATE_DIR") or ROOT / "state")
@@ -136,7 +138,8 @@ def clean_vendor_list(csv_text: str) -> dict:
     return {"batch_id": batch_id, "summary": ov["summary"], "spend_rollup": ov["spend_rollup"],
             "duplicate_groups": ov["duplicate_groups"], "rows": [_compact(r) for r in batch["results"]],
             "next_step": "Settle review rows with resolve_review(batch_id, row_id, choice): choice is 'approve' "
-                         "(top suggestion), a crustdata_company_id from the suggestions, or 'reject'."}
+                         "(top suggestion), a crustdata_company_id from the suggestions, 'domain:<domain>' when the right "
+                         "company isn't suggested (checked in Crustdata first), or 'reject'."}
 
 
 def verify_payee(name: str, email_or_website: str = "", city: str = "") -> dict:
@@ -168,6 +171,14 @@ def verify_payee(name: str, email_or_website: str = "", city: str = "") -> dict:
                             for c in r["candidates"][:3]] if not matched else []}
 
 
+def _approve_row(row: dict, pick: dict, batch_id: str, note: str) -> None:
+    row.update(review_status="approved", matched_id=pick["id"], matched_name=pick["name"],
+               matched_domain=pick["domain"], matched_domains=pick.get("domains") or [],
+               group_id=pick["domain"] or f'id:{pick["id"]}', payment_approved=True)
+    row["reasons"].append(f'Approved by a person as {pick["name"]} ({pick["domain"] or "no domain"}){note}')
+    _approve(pick, "person", batch_id, str(row["row_id"]))
+
+
 def resolve_review(batch_id: str, row_id: str, choice: str) -> dict:
     batch = _load_batch(batch_id)
     row = next((r for r in batch["results"] if str(r["row_id"]) == str(row_id)), None)
@@ -178,13 +189,25 @@ def resolve_review(batch_id: str, row_id: str, choice: str) -> dict:
         row.update(review_status="rejected", matched_id=None, matched_name=None, matched_domain=None, matched_domains=[],
                    group_id=None, payment_approved=False)
         row["reasons"].append("Rejected by a person")
+    elif c.startswith("domain:"):
+        typed = extract_domain(c.split(":", 1)[1])
+        if not typed:
+            raise ValueError(f"'{choice}' doesn't contain a company domain (free email domains like gmail.com don't count).")
+        recs = lookup_domain(typed)
+        if not recs:
+            raise ValueError(f"{typed} isn't a company domain in Crustdata, so it can't be approved. "
+                             "Check the spelling, or pick one of the suggestions.")
+        vendor = clean_name(row["vendor_name"])
+        # several records can share a domain: prefer the one whose main domain it is, then the closest name
+        pick = max(recs, key=lambda r: (r["domain"] == typed, name_sim(vendor, r["name"]), -int(r["id"])))
+        _approve_row(row, pick, batch_id, f"; typed domain {typed} re-verified in Crustdata")
     else:
         options = list(row.get("candidates") or [])
         if row["action"] == "auto_match" and row.get("matched_id") is not None:
             options.insert(0, {"id": row["matched_id"], "name": row["matched_name"], "domain": row["matched_domain"],
                                "domains": row.get("matched_domains") or []})
         if not options:
-            raise ValueError(f"Row {row_id} has no suggested company to approve; reject it or leave it for later.")
+            raise ValueError(f"Row {row_id} has no suggested company. Use 'domain:<the company's domain>' or 'reject'.")
         if c in {"approve", "approved", "yes", "accept"}:
             pick = options[0]
         else:
@@ -192,12 +215,8 @@ def resolve_review(batch_id: str, row_id: str, choice: str) -> dict:
             if pick is None:
                 listed = ", ".join(f'{o["id"]} ({o["name"]})' for o in options)
                 raise ValueError(f"'{choice}' isn't one of the suggestions for row {row_id}: {listed}. "
-                                 "Use 'approve', one of those ids, or 'reject'.")
-        row.update(review_status="approved", matched_id=pick["id"], matched_name=pick["name"],
-                   matched_domain=pick["domain"], matched_domains=pick.get("domains") or [],
-                   group_id=pick["domain"] or f'id:{pick["id"]}', payment_approved=True)
-        row["reasons"].append(f'Approved by a person as {pick["name"]} ({pick["domain"] or "no domain"})')
-        _approve(pick, "person", batch_id, str(row_id))
+                                 "Use 'approve', one of those ids, 'domain:<domain>', or 'reject'.")
+        _approve_row(row, pick, batch_id, "")
     batch["updated_at"] = _now()
     _write_json(BATCHES / f"{batch_id}.json", batch)
     ov = _overview(batch)

@@ -17,7 +17,9 @@ Every API response is cached in `cache/`, so re-runs cost no credits. Warm the c
 ## Use it from Claude (MCP server)
 
 Three tools, all on the same engine: `clean_vendor_list(csv_text)`, `verify_payee(name, email_or_website, city)` and
-`resolve_review(batch_id, row_id, choice)`.
+`resolve_review(batch_id, row_id, choice)`. A review `choice` is `approve` (top suggestion), a `crustdata_company_id`
+from the suggestions, `domain:<domain>` when the right company isn't suggested (re-verified in Crustdata before
+approval), or `reject`.
 
 **Locally, from Claude Code (stdio):**
 

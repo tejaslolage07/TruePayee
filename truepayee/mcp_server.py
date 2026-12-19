@@ -61,8 +61,9 @@ def verify_payee(name: str, email_or_website: str = "", city: str = "") -> dict:
 
 @server.tool(description=(
     "A person settles one row of a batch. choice: 'approve' (the top suggestion), a crustdata_company_id from the "
-    "row's suggestions, or 'reject'. Approving adds the company to the approved vendor list and moves the row's "
-    "spend from pending to confirmed."))
+    "row's suggestions, 'domain:<domain>' (e.g. domain:example.com) when the right company isn't suggested - the "
+    "domain is checked in Crustdata before anything is approved - or 'reject'. Approving adds the company to the "
+    "approved vendor list and moves the row's spend from pending to confirmed."))
 def resolve_review(batch_id: str, row_id: str, choice: str) -> dict:
     return _call(api.resolve_review, batch_id, row_id, choice)
 
