@@ -125,6 +125,20 @@ def _evidence_problem(row: dict, rec: dict, domain: str, ev: dict | None) -> str
     return None
 
 
+NO_RESULTS = "no web results"
+
+
+def _web_line(v: dict) -> str:
+    """Plain-English line for a web check that did not confirm the match (the technical detail goes to `web_check`)."""
+    if v["reason"] == NO_RESULTS:
+        return "Nothing found online to confirm it"
+    if v["relationship"] == "parent_or_subsidiary":
+        return f'Web search shows a related company (parent, subsidiary or brand), not the same one: {v["reason"]}'
+    if v["relationship"] == "unrelated":
+        return f'Web search points to a different company: {v["reason"]}'
+    return "Found possible matches online, but none were strong enough to confirm."
+
+
 CONTRADICTION = re.compile(r"\b(parent|subsidiary|division|owned by|owns|product of|service of|offered by|brand of|part of|arm of)\b")
 
 
@@ -135,7 +149,7 @@ def rescue(row: dict, known: dict | None, hints: list[dict]) -> dict:
     row["rescued"] = True
     fail = lambda why: {"relationship": "unknown", "record": None, "evidence": None, "reason": why}
     if not results:
-        return fail("no web results")
+        return fail(NO_RESULTS)
     v = llm.classify_vendor(row["vendor_name"], row["city_norm"], known["domain"] if known else None,
                             known["name"] if known else None, hints, results)
     idx = v.get("result_index")
@@ -176,6 +190,7 @@ def _result(row: dict, action: str, reasons: list[str], rec: dict | None = None,
         "crustdata_confidence": rec["crustdata_confidence"] if rec else None,   # logged, not scored
         "payment_approved": action == "auto_match" and domain_proven,           # "pay only when the domain proves it"
         "rescued": row.get("rescued", False),
+        "web_check": row.get("web_check"),                                       # technical detail of the rescue, if it ran
         "candidates": [_view(c) for c in (cands or [])[:3]],
         "group_id": _group_key(rec) if rec and action == "auto_match" else None,
         "_rec": rec, "_sim": sim,
@@ -204,11 +219,12 @@ def _decide_with_proof(row: dict, proof: list[dict], rescue_on: bool) -> dict:
         reasons.append(f'But the vendor name "{row["name_clean"]}" does not resemble "{best["name"]}"')
         if rescue_on:
             v = rescue(row, best, proof)
+            row["web_check"] = f'{v["relationship"]}: {v["reason"]}'
             auto = _from_rescue(row, v, known_proven=True)
             if auto:
                 auto["reasons"].insert(0, reasons[0])
                 return auto
-            reasons.append(f'Web check: {v["relationship"].replace("_", " ")}' + (f' - {v["reason"]}' if v["reason"] else ""))
+            reasons.append(_web_line(v))
         reasons.append("Name and domain disagree, so a person should confirm")
         return _result(row, "review", reasons, best, sim, 1.0, "domain_proof", cands=sorted(proof, key=lambda c: -c["score"]))
     score = W_DOMAIN + W_NAME * sim
@@ -253,19 +269,27 @@ def _decide_by_name(row: dict, pool: list[dict], rescue_on: bool) -> dict:
     verdict = None
     if rescue_on and (looks_legal(row["vendor_name"]) or not plausible or row["domain"]):
         verdict = rescue(row, None, pool)
+        row["web_check"] = f'{verdict["relationship"]}: {verdict["reason"]}'
         auto = _from_rescue(row, verdict, known_proven=False)
         if auto:
             return auto
-        reasons.append(f'Web check: {verdict["relationship"].replace("_", " ")}' + (f' - {verdict["reason"]}' if verdict["reason"] else ""))
+    nothing_online = verdict is not None and verdict["reason"] == NO_RESULTS
     if not plausible:
-        reasons.append("No company record and no web presence found")
+        if nothing_online:
+            reasons.append("No company record or web presence found")
+        else:
+            if verdict:
+                reasons.append(_web_line(verdict))
+            reasons.append("No company record closely matches this name")
         return _result(row, "cannot_verify", reasons, None, cands=pool)
+    if verdict:
+        reasons.append(_web_line(verdict))
     blockers = _name_only_blockers(row, best, pool)
     if not blockers:
         reasons.append(f'Name matches "{best["name"]}" ({best["sim"]:.0%}) but no domain proves it; needs a person\'s approval to pay')
         return _result(row, "auto_match", reasons, best, best["sim"], 0.0, "name_only", False, pool)
     if verdict and not best["domain"]:   # rescue failed and the only record has no website: nothing can verify it
-        reasons.append("A record with this name exists but has no website and nothing independent confirms it")
+        reasons.append(f'Closest company record ("{best["name"]}") has no website, so it can\'t be verified')
         return _result(row, "cannot_verify", reasons, best, best["sim"], 0.0, "name_only", cands=pool)
     reasons += blockers
     return _result(row, "review", reasons, best, best["sim"], 0.0, "name_only", cands=pool)
