@@ -136,7 +136,7 @@ Claude is the interface. A finance user uploads the CSV in Claude and asks; an A
 Tool	Does	Returns
 clean_vendor_list(csv_text)	Runs the whole pipeline on a vendor list	Per-row action, match, confidence, reasons; duplicate groups; spend roll-up; summary counts
 verify_payee(name, email_or_website, city)	Checks one payee	Company, confidence, reasons, safe_to_pay: yes / hold
-resolve_review(row_id, choice)	A person settles a review row	Updated row; approved list saved
+resolve_review(batch_id, row_id, choice)	A person settles a review row	Updated row; approved list saved
 Local first: stdio, tested from Claude Code (claude mcp add). This is also the demo fallback.
 Then remote: streamable HTTP on the laptop, exposed through a tunnel (cloudflared or ngrok) as a public https address on port 443, added in Claude as a custom connector. Keep the address private and stop the tunnel after the demo, because anyone with it can spend the Crustdata credits.
 Metrics stay in the evaluation script (terminal), shown during the demo.
@@ -176,7 +176,7 @@ If you fall behind: drop the web search rescue first, then the city check. The r
     (30s) Results: open "Bundl Technologies Pvt Ltd" → Swiggy, with its reasons. Show a typo row and the renamed Zomato → Eternal row.
     (20s) Review queue: "Ola" → Ola Cabs or Ola Electric? Then "Hindustan Unilever" with an @unilever.com email: name and domain disagree, so it asks.
     (20s) Summary: "50 entries are really N companies. Swiggy spend is ₹12.3L across five entries. Zero wrong automatic matches on the labelled set."
-    (15s) The infrastructure moment: "Now an AI agent wants to pay 'Bundl Technologies'." One call → "That's Swiggy, approved, safe to pay." Then "Shree Ganesh Traders" → "Can't verify, held for a person."
+    (15s) The infrastructure moment: "Now an AI agent wants to pay 'Bundl Technologies', invoice from accounts@swiggy.in." One call → "That's Swiggy, approved, safe to pay." The same name with no email → "hold": a name alone never approves a payment. Then "Shree Ganesh Traders" → "Can't verify, held for a person."
     (15s) Who pays and what's next: AP team uses it, CFO pays, first buyers are companies switching finance systems. Next: GST registration check for small vendors that have no web presence.
 
 Say clearly: "I planned the design and built the test set on Friday. All code was written today, with Claude Code. Libraries: MCP Python SDK, pandas, rapidfuzz."
