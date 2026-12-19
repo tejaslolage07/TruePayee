@@ -108,7 +108,10 @@ Short or generic names (one word, under 5 letters, or a common word like "Cred",
 Free email domain → domain signal ignored, never counts as a match
 City mismatch never blocks a match on its own (head offices move), it only lowers the score
 
-Thresholds: auto_match ≥ 0.80 with no close second · review 0.45–0.80 · cannot_verify below 0.45 or no candidate.
+Thresholds (as built): with domain proof, auto_match at score ≥ 0.80. Below that, the name and domain disagree, so a web check runs, and only a "same company" verdict (or "product or brand of it") citing a result auto-matches. Without domain proof the score can't reach 0.80, so explicit rules decide:
+- A name-only auto-match needs name similarity ≥ 92%, a candidate with a website, a name that isn't short or legal-entity style, and no close second.
+- A web-only auto-match needs a "same company" verdict citing a result, with the domain re-verified in Crustdata.
+Both are labelled auto_match but aren't approved for payment until the vendor's own domain proves it or a person approves it. cannot_verify only when no record resembles the name; anything else uncertain goes to review.
 
 Reasons format (one short line each, shown in the UI):
 
