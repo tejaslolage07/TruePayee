@@ -11,7 +11,7 @@ TruePayee: know who you actually pay.
 Two ways in, one shared engine:
 
 1. **Batch cleanup** (main build): an AP team uploads a messy vendor list (CSV). Each row is matched to one real Crustdata company, every decision is explained, duplicates are grouped, and uncertain rows go to a person.
-2. **Single payee check** (added ~15:30): `verify_payee(name, email_or_website, city)` returns the company, `crustdata_company_id`, confidence, reasons and `safe_to_pay: yes | hold`. `yes` only when the match is confident AND the company is on the approved list (approved because the vendor's own domain proved it in a batch, or a person approved it with resolve_review). Anything else is `hold` for a person. This is what an AI agent calls before it pays anyone.
+2. **Single payee check** (added ~15:30): `verify_payee(name, email_or_website, city)` returns the company, `crustdata_company_id`, reasons and `safe_to_pay: yes | hold`; a `yes` carries no confidence score, only the reasons (a `hold` still includes it). `yes` needs domain proof: the match is confident, the company is on the approved list (approved because the vendor's own domain proved it in a batch, or a person approved it with resolve_review), AND the email or website domain the caller gave is one of that company's domains. A name alone, or a free email address, is `hold`. Anything else is `hold` for a person. This is what an AI agent calls before it pays anyone.
 
 ## Stack
 
