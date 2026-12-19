@@ -289,9 +289,9 @@ def _decide_by_name(row: dict, pool: list[dict], rescue_on: bool) -> dict:
     if not blockers:
         reasons.append(f'Name matches "{best["name"]}" ({best["sim"]:.0%}) but no domain proves it; needs a person\'s approval to pay')
         return _result(row, "auto_match", reasons, best, best["sim"], 0.0, "name_only", False, pool)
-    if verdict and not best["domain"]:   # rescue failed and the only record has no website: nothing can verify it
-        reasons.append(f'Closest company record ("{best["name"]}") has no website, so it can\'t be verified')
-        return _result(row, "cannot_verify", reasons, best, best["sim"], 0.0, "name_only", cands=pool)
+    if verdict and not best["domain"]:   # rescue failed and the closest record has no website: a person can still check it
+        reasons.append(f'Closest company record ("{best["name"]}") has no website, so a person should confirm it')
+        return _result(row, "review", reasons, best, best["sim"], 0.0, "name_only", cands=pool)
     reasons += blockers
     return _result(row, "review", reasons, best, best["sim"], 0.0, "name_only", cands=pool)
 
