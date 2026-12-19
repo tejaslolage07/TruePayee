@@ -132,6 +132,8 @@ def _web_line(v: dict) -> str:
     """Plain-English line for a web check that did not confirm the match (the technical detail goes to `web_check`)."""
     if v["reason"] == NO_RESULTS:
         return "Nothing found online to confirm it"
+    if v["relationship"] == "brand_or_product":
+        return f'Web search shows it is a product or brand of another company, but the vendor\'s own domain doesn\'t prove the payee: {v["reason"]}'
     if v["relationship"] == "parent_or_subsidiary":
         return f'Web search shows a related company (parent, subsidiary or brand), not the same one: {v["reason"]}'
     if v["relationship"] == "unrelated":
@@ -139,7 +141,10 @@ def _web_line(v: dict) -> str:
     return "Found possible matches online, but none were strong enough to confirm."
 
 
-CONTRADICTION = re.compile(r"\b(parent|subsidiary|division|owned by|owns|product of|service of|offered by|brand of|part of|arm of)\b")
+# The verdict must not contradict its own reason. Parent/subsidiary wording wins (safer); product wording turns
+# "same company" into "brand or product".
+PARENT_WORDS = re.compile(r"\b(parent|subsidiary|subsidiaries|division|owned by|owns|holding|part of|arm of|group company)\b")
+PRODUCT_WORDS = re.compile(r"\b(product of|service of|offered by|brand of|app of|business of|operated by)\b")
 
 
 def rescue(row: dict, known: dict | None, hints: list[dict]) -> dict:
@@ -155,8 +160,11 @@ def rescue(row: dict, known: dict | None, hints: list[dict]) -> dict:
     idx = v.get("result_index")
     evidence = results[idx - 1] if isinstance(idx, int) and 1 <= idx <= len(results) else None
     out = {"relationship": v["relationship"], "record": None, "evidence": evidence, "reason": v.get("reason", "")}
-    if out["relationship"] == "same_company" and CONTRADICTION.search(out["reason"].lower()):
-        out["relationship"] = "parent_or_subsidiary"          # the verdict contradicts its own reason: take the safer reading
+    why = out["reason"].lower()
+    if out["relationship"] in ("same_company", "brand_or_product") and PARENT_WORDS.search(why):
+        out["relationship"] = "parent_or_subsidiary"
+    elif out["relationship"] == "same_company" and PRODUCT_WORDS.search(why):
+        out["relationship"] = "brand_or_product"
     domain = known["domain"] if known else norm_domain(v.get("domain"))
     if not domain:
         out["relationship"] = "unknown"
@@ -168,7 +176,7 @@ def rescue(row: dict, known: dict | None, hints: list[dict]) -> dict:
             return {**out, "relationship": "unknown", "reason": f"{domain} is not a Crustdata company"}
         rec = max(recs, key=lambda c: name_sim(row["name_clean"], c["name"]))
     out["record"] = rec
-    if out["relationship"] == "same_company":
+    if out["relationship"] in ("same_company", "brand_or_product"):
         problem = _evidence_problem(row, rec, domain, evidence)
         if problem:
             out.update(relationship="unknown", reason=problem)
@@ -199,12 +207,16 @@ def _result(row: dict, action: str, reasons: list[str], rec: dict | None = None,
 
 
 def _from_rescue(row: dict, v: dict, known_proven: bool) -> dict | None:
-    """Auto-match only on 'same_company' with a cited result and a Crustdata-verified domain."""
-    if v["relationship"] == "same_company" and v["record"] and v["evidence"]:
+    """Auto-match on 'same_company', or on 'brand_or_product' only when the vendor's own domain proves the payee; always
+    with a cited result and a Crustdata-verified domain. Parent/subsidiary verdicts never auto-match."""
+    same_payee = v["relationship"] == "same_company" or (v["relationship"] == "brand_or_product" and known_proven)
+    if same_payee and v["record"] and v["evidence"]:
         rec = v["record"]
         sim = name_sim(row["name_clean"], rec["name"])
         why = f'Web search: {v["reason"]} (source: {v["evidence"]["title"][:70]})'
-        head = f'{row["name_clean"]} is the same company as {rec["name"]} ({rec["domain"] or "no domain"})'
+        head = (f'{row["name_clean"]} is the same company as {rec["name"]} ({rec["domain"] or "no domain"})'
+                if v["relationship"] == "same_company" else
+                f'{row["name_clean"]} is a product or brand of {rec["name"]}, and the email domain proves the payee is {rec["name"]}')
         return _result(row, "auto_match", [head, why], rec, sim, 1.0, "domain_and_web" if known_proven else "web_search",
                        domain_proven=known_proven, cands=[rec])
     return None

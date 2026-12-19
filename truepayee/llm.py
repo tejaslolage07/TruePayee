@@ -15,17 +15,20 @@ from truepayee.crustdata import CACHE_DIR, ROOT
 load_dotenv(ROOT / ".env")
 MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 
-RELATIONSHIPS = {"same_company", "parent_or_subsidiary", "unrelated", "unknown"}
+RELATIONSHIPS = {"same_company", "brand_or_product", "parent_or_subsidiary", "unrelated", "unknown"}
 
 SYSTEM = """You help an accounts-payable team work out which real company a vendor entry refers to.
 You get the vendor name as typed in a finance system, some context, and numbered web search results.
 Use ONLY the search results. Reply with a JSON object:
 {"domain": website domain of the real company the vendor entry refers to (e.g. "example.com"), or null if the results do not show it,
  "relationship": one of
-   "same_company"          - the entry is the same company at that domain: its brand, its registered/legal name, its former name or a typo of it
-   "parent_or_subsidiary"  - a related but different entity: a parent, subsidiary, division, product, service or brand line of that company, or the company that owns it
-   A product, service or brand line offered by a company is NOT the same company. If your own reason says the entry is a parent, owner, subsidiary,
-   division, product or service of the company, the relationship must be "parent_or_subsidiary".
+   "same_company"          - the entry is the same company at that domain: its name, its registered/legal name, its former name or a typo of it
+   "brand_or_product"      - the entry is a product, service, app or sub-brand that the company at that domain itself offers
+   "parent_or_subsidiary"  - a separate legal entity in the same group: a parent or holding company, a subsidiary, a division,
+                             or a company that owns it or is owned by it
+   If your own reason says the entry is a parent, owner, holding company, subsidiary or division of the company (or owned by it),
+   the relationship must be "parent_or_subsidiary". If it says the entry is a product, service, app or brand of the company,
+   the relationship must be "brand_or_product".
    "unrelated"             - a different company
    "unknown"               - the results do not clearly say
  "result_index": the number of the ONE result that best supports your answer, or null. It should be a result that names the vendor entry
