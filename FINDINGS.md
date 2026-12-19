@@ -296,9 +296,9 @@ Response (result 1 of 10 shown; `x-credits-used: 1`):
   "results": [
     {
       "position": 1,
-      "snippet": "Zoho One App brings together everything you need to plan, manage, and act on your work, all from one place. Designed exclusively for Zoho One users, ...",
+      "snippet": "Zoho One App brings together everything you need to plan, manage, and act on your work, all from one place. Designed exclusively for Zoho One users,\u00a0...",
       "source": "web",
-      "title": "‎Zoho One ऐप - App Store",
+      "title": "\u200eZoho One ऐप - App Store",
       "url": "https://apps.apple.com/in/app/zoho-one/id6748079751?l=hi&platform=watch"
     }
   ],
