@@ -152,10 +152,19 @@ def verify_payee(name: str, email_or_website: str = "", city: str = "") -> dict:
     matched = r["action"] == "auto_match"
     key = (r["matched_domain"] or f'id:{r["matched_id"]}') if matched else None
     entry = load_approved().get(key) if key else None
-    if matched and entry:
+    given = extract_domain(email_or_website or "")                 # None when blank or a free-mail domain
+    company_domains = set(r.get("matched_domains") or []) | ({entry["domain"]} if entry and entry["domain"] else set())
+    if matched and entry and given in company_domains:
         safe = "yes"
         how = "its own domain proved it" if entry["approved_by"] == "domain_proof" else "a person approved it"
-        reasons.append(f'{r["matched_name"]} is on the approved vendor list ({how})')
+        reasons.append(f'{r["matched_name"]} is on the approved vendor list ({how}), and {given} is one of its domains')
+    elif matched and entry and not given:
+        safe = "hold"                                              # a name alone never approves a payment
+        reasons.append("name matches an approved company; confirm with the vendor's email or website domain")
+    elif matched and entry:
+        safe = "hold"
+        reasons.append(f"{given} isn't one of {r['matched_name']}'s domains, so it doesn't prove this payee is "
+                       f"{r['matched_name']}; confirm with the vendor's email or website domain")
     elif matched:
         safe = "hold"
         reasons.append(f'{r["matched_name"]} is not on the approved vendor list yet; a person should approve it first')

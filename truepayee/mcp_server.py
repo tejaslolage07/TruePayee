@@ -56,7 +56,9 @@ def clean_vendor_list(csv_text: str) -> dict:
     "Check one payee before paying. Returns the company, its Crustdata id, reasons (plus a confidence score when "
     "the answer is hold) and "
     "safe_to_pay: 'yes' only when the payee is confidently matched to a company on the approved vendor list "
-    "(approved because the vendor's own domain proved it, or a person approved it). Anything else is 'hold'."))
+    "(approved because the vendor's own domain proved it, or a person approved it) AND the email or website you pass "
+    "is on one of that company's domains. A name alone (or a free email address) is always 'hold'. Anything else is "
+    "'hold'."))
 def verify_payee(name: str, email_or_website: str = "", city: str = "") -> dict:
     return _call(api.verify_payee, name, email_or_website, city)
 

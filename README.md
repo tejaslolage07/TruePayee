@@ -46,7 +46,8 @@ Crustdata credits. Keep it private and stop ngrok after the demo. The token is i
 to get a new one.
 
 **Payment rule:** a company is approved when the vendor's own email or website domain proved it, or when a person
-approved it with `resolve_review`. `verify_payee` says `safe_to_pay: yes` only for a confident match to an approved company.
+approved it with `resolve_review`. `verify_payee` says `safe_to_pay: yes` only for a confident match to an approved company when the email or website it
+was given is on one of that company's domains; a name alone is always `hold`.
 
 ## Test data corrections
 
