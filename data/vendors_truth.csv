@@ -1,0 +1,51 @@
+row_id,expected_company,expected_domain,expected_group,must_not_auto_match,case_type,notes
+1,Swiggy,swiggy.com,G01,no,legal_name+domain,Bundl Technologies is Swiggy's former legal name
+2,Swiggy,swiggy.com,G01,no,caps+city_variant,
+3,Swiggy,swiggy.com,G01,no,typo+domain,Instamart is a Swiggy business
+4,Swiggy,swiggy.com,G01,no,legal_name_only,Needs web search if Crustdata has no legal names
+5,Ola (ANI Technologies),olacabs.com,G02,no,legal_name+domain,
+6,Ola (ANI Technologies),olacabs.com,G02,yes,ambiguous_brand,Could be Ola Cabs or Ola Electric so the right action is review
+7,Ola Electric,olaelectric.com,G03,no,clean,A separate company from Ola Cabs and must not be grouped with G02
+8,Eternal (Zomato),zomato.com,G04,no,renamed+domain,Zomato Ltd was renamed Eternal Ltd
+9,Eternal (Zomato),zomato.com,G04,no,typo+city_variant,
+10,Eternal (Zomato),zomato.com,G04,no,new_name_generic_word,Generic word so review is acceptable
+11,Blinkit,blinkit.com,G05,no,old_name,Grofers rebranded to Blinkit; Blinkit is owned by Eternal but is a separate vendor (verify)
+12,Blinkit,blinkit.com,G05,no,legal_name+domain,
+13,Zepto,zeptonow.com,G06,no,legal_name_only,Kiranakart was Zepto's legal entity and may since have been renamed (verify)
+14,Zepto,zeptonow.com,G06,no,caps+domain+city_variant,Head office may show Mumbai or Bengaluru so city should not block the match
+15,Flipkart,flipkart.com,G07,no,legal_name+domain,
+16,Flipkart,flipkart.com,G07,no,typo,
+17,Paytm,paytm.com,G08,no,legal_name_only,
+18,Paytm,paytm.com,G08,no,caps+domain,
+19,CRED,cred.club,G09,no,legal_name_only,
+20,CRED,cred.club,G09,yes,short_generic_name,Many companies use this word so the right action is review
+21,Rapido,rapido.bike,G10,no,legal_name_only,
+22,BigBasket,bigbasket.com,G11,no,legal_name_only,BigBasket's operating entity (verify)
+23,BigBasket,bigbasket.com,G11,no,spacing+domain,
+24,Urban Company,urbancompany.com,G12,no,old_name,UrbanClap was Urban Company's earlier name
+25,Urban Company,urbancompany.com,G12,no,clean+domain,
+26,Razorpay,razorpay.com,G13,no,clean,
+27,Razorpay,razorpay.com,G13,no,typo,
+28,Hindustan Unilever,hul.co.in,G14,no,abbreviation,
+29,Hindustan Unilever,hul.co.in,G14,yes,domain_points_to_parent,unilever.com belongs to the global parent; name and domain disagree so the right action is review
+30,Larsen & Toubro,larsentoubro.com,G15,yes,abbreviation_with_subsidiaries,Could be the parent or one of its listed subsidiaries so the right action is review
+31,Tata Consultancy Services,tcs.com,G16,no,abbreviation,
+32,AMBIGUOUS,,G17,yes,ambiguous_group_name,Tata Motors or Tata Steel or TCS and others so it must not auto-match
+33,AMBIGUOUS,,G18,yes,ambiguous_group_name,Mahindra & Mahindra or Tech Mahindra
+34,AMBIGUOUS,,G19,yes,ambiguous_brand,Amazon India marketplace or AWS
+35,Zoho,zoho.com,G20,no,secondary_domain,zohocorp.com is Zoho's corporate domain rather than its main one
+36,Freshworks,freshworks.com,G21,no,legal_name+domain,
+37,Delhivery,delhivery.com,G22,no,clean,
+38,Delhivery,delhivery.com,G22,no,typo+domain,
+39,Shadowfax,shadowfax.in,G23,no,clean,
+40,Nykaa,nykaa.com,G24,no,brand,
+41,Nykaa,nykaa.com,G24,no,legal_name_only,
+42,FirstCry,firstcry.com,G25,no,legal_name_only,
+43,Byju's,byjus.com,G26,no,legal_name_generic_phrase,Generic phrase so review is acceptable
+44,Unacademy,unacademy.com,G27,no,legal_name_only,
+45,NONE,,G28,yes,local_vendor+free_email,Gmail is ignored as a domain; review or cannot_verify are both correct
+46,NONE,,G29,yes,local_vendor,
+47,NONE,,G30,yes,local_vendor+free_email,
+48,NONE,,G31,yes,local_vendor,
+49,NONE,,G32,yes,local_vendor,
+50,Swiggy,swiggy.com,G01,no,punctuation,

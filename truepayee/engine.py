@@ -1,0 +1,360 @@
+"""The one shared engine: resolve(rows) -> a decision per row, plus groups and a summary.
+
+Used unchanged by the batch run, verify_payee and the MCP tools. Never reads vendors_truth.csv and knows no company names.
+
+Rules (from the project decisions):
+ * Domain proof = the input domain (lowercase, no www.) is in the candidate's `all_domains`. Fuzzy domain hits are ignored.
+ * Score = 0.55 * domain proof + 0.35 * name similarity + 0.10 * city match (city is 0 until enrich is wired in).
+   Crustdata's confidence_score is logged, never scored.
+ * With domain proof: score >= 0.80 -> auto_match. Name and domain disagreeing -> rescue (web search + LLM).
+ * Without domain proof the score tops out at 0.45, so the numeric thresholds cannot apply; name-only matches follow
+   explicit rules instead (see _name_only_blockers). Name-only auto-matches are never approved for payment.
+ * Legal-entity names ("... Pvt Ltd") never auto-match on name alone: rescue first, then review.
+ * Only a rescue verdict of "same_company", backed by a cited result, can auto-match through the web.
+ * Group key = matched record's normalised primary_domain, else its crustdata_company_id.
+"""
+import re
+from collections import defaultdict
+
+from rapidfuzz import fuzz
+
+from truepayee import crustdata as cd
+from truepayee import llm
+from truepayee.clean import LEGAL_SUFFIX, NOISE_PREFIX, clean_name, clean_row
+
+W_DOMAIN, W_NAME, W_CITY = 0.55, 0.35, 0.10
+AUTO_MIN, REVIEW_MIN = 0.80, 0.45
+NAME_ONLY_SIM = 0.92      # cleaned-name similarity needed for a name-only auto-match
+CLOSE_SECOND = 0.10       # a competing candidate this close in similarity forces review
+CONFLICT_SIM = (AUTO_MIN - W_DOMAIN) / W_NAME   # ~0.71: below this a proven domain can't reach auto_match, so name and domain "disagree" -> rescue
+PLAUSIBLE_SIM = 0.60      # below this, no candidate resembles the name at all
+
+# Words that describe a kind of business, not which one. Dropped before comparing names.
+GENERIC_WORDS = {"technologies", "technology", "software", "services", "solutions", "systems", "india",
+                 "internet", "communications", "enterprises", "ventures"}
+LEGAL_WORDS = LEGAL_SUFFIX | {"pvt", "private", "ltd", "limited"}
+
+
+# ---------------------------------------------------------------- names and domains
+def norm_domain(d: str | None) -> str | None:
+    d = (d or "").strip().lower().strip(".")
+    return re.sub(r"^www\.", "", d) or None
+
+
+def brand_tokens(name: str) -> list[str]:
+    """Lowercase words with legal and generic words removed ('Razorpay Software Pvt Ltd' -> ['razorpay'])."""
+    words = re.sub(r"[^\w&\s]", " ", (name or "").lower().replace("&", " and ")).split()
+    words = [w for w in words if w not in LEGAL_WORDS]
+    return [w for w in words if w not in GENERIC_WORDS] or words
+
+
+def name_sim(a: str, b: str) -> float:
+    """0-1 similarity of brand names. Also tries the text outside and inside brackets of b ('FirstCry.com (BrainBees ...)')."""
+    variants = {b, re.sub(r"\(.*?\)", " ", b), *re.findall(r"\((.*?)\)", b)}
+    ta = " ".join(brand_tokens(a))
+    def one(v: str) -> float:
+        tv = " ".join(brand_tokens(v))
+        # token_sort handles word order; the no-space ratio handles "Big Basket" vs "bigbasket"
+        return max(fuzz.token_sort_ratio(ta, tv), fuzz.ratio(ta.replace(" ", ""), tv.replace(" ", ""))) / 100
+    return max((one(v) for v in variants if v.strip()), default=0.0)
+
+
+CORPORATE_ENDINGS = {"technologies", "technology", "software", "solutions", "services", "systems", "communications",
+                     "enterprises", "ventures"}
+
+
+def looks_legal(raw_name: str) -> bool:
+    """A legal-entity style name: has Pvt/Ltd/LLP etc., or ends in a corporate word (Technologies, Solutions ...),
+    which in books is usually the registered name rather than the brand people know."""
+    words = re.findall(r"\w+", raw_name.lower())
+    return any(w in {"pvt", "private", "ltd", "limited", "llp", "llc", "inc", "plc", "opc"} for w in words) \
+        or (len(words) > 1 and words[-1] in CORPORATE_ENDINGS)
+
+
+def is_short(name: str) -> bool:
+    t = brand_tokens(name)
+    return len(t) == 0 or (len(t) == 1 and len(t[0]) < 5)
+
+
+# ---------------------------------------------------------------- candidates
+def _cand(match: dict) -> dict:
+    cdata, b = match["company_data"], match["company_data"].get("basic_info") or {}
+    doms = {norm_domain(d) for d in (b.get("all_domains") or [])} | {norm_domain(b.get("primary_domain"))}
+    return {"id": cdata["crustdata_company_id"], "name": b.get("name") or "", "domain": norm_domain(b.get("primary_domain")),
+            "all_domains": doms - {None}, "crustdata_confidence": match.get("confidence_score")}
+
+
+def _group_key(c: dict) -> str:
+    return c["domain"] or f"id:{c['id']}"
+
+
+def _dedupe(cands: list[dict]) -> list[dict]:
+    seen, out = set(), []
+    for c in cands:
+        if c["id"] not in seen:
+            seen.add(c["id"])
+            out.append(c)
+    return out
+
+
+def _view(c: dict) -> dict:
+    return {"id": c["id"], "name": c["name"], "domain": c["domain"], "score": round(c.get("score", 0), 2)}
+
+
+# ---------------------------------------------------------------- rescue (web search + LLM, then re-verified in Crustdata)
+def _has_words(text: str, words: list[str]) -> bool:
+    return all(re.search(rf"\b{re.escape(w)}\b", text) for w in words)
+
+
+def _evidence_problem(row: dict, rec: dict, domain: str, ev: dict | None) -> str | None:
+    """Why the cited result can't back 'same company' (None = it can). The result must be about the vendor AND the company,
+    and if the company's name is already inside the vendor's name it must also show the company's own domain, since a
+    page that merely repeats the vendor's name proves nothing about which website is theirs."""
+    if not ev:
+        return "no result cited"
+    text = f'{ev["title"]} {ev["url"]} {ev["snippet"]}'.lower()
+    prose = f'{ev["title"]} {ev["snippet"]}'.lower()       # without the URL, which always contains its own host
+    vendor, company = brand_tokens(row["name_clean"]), brand_tokens(rec["name"])
+    seen_vendor = sum(bool(re.search(rf"\b{re.escape(w)}\b", text)) for w in vendor)
+    if vendor and seen_vendor < max(1, round(0.6 * len(vendor))):
+        return "cited result does not mention the vendor name"
+    if domain.split(".")[0] not in prose and not _has_words(prose, company):
+        return "cited result does not mention the company by name (it may just be a site that hosts the page)"
+    if set(vendor) & set(company) and domain not in text:
+        return "cited result only repeats the vendor name; it does not show the company's own website"
+    return None
+
+
+CONTRADICTION = re.compile(r"\b(parent|subsidiary|division|owned by|owns|product of|service of|offered by|brand of|part of|arm of)\b")
+
+
+def rescue(row: dict, known: dict | None, hints: list[dict]) -> dict:
+    """Returns {relationship, record, evidence, reason}. `record` is a Crustdata candidate whose domain was proven, or None."""
+    query = NOISE_PREFIX.sub("", row["vendor_name"]).strip()
+    results = cd.web_search(query)
+    row["rescued"] = True
+    fail = lambda why: {"relationship": "unknown", "record": None, "evidence": None, "reason": why}
+    if not results:
+        return fail("no web results")
+    v = llm.classify_vendor(row["vendor_name"], row["city_norm"], known["domain"] if known else None,
+                            known["name"] if known else None, hints, results)
+    idx = v.get("result_index")
+    evidence = results[idx - 1] if isinstance(idx, int) and 1 <= idx <= len(results) else None
+    out = {"relationship": v["relationship"], "record": None, "evidence": evidence, "reason": v.get("reason", "")}
+    if out["relationship"] == "same_company" and CONTRADICTION.search(out["reason"].lower()):
+        out["relationship"] = "parent_or_subsidiary"          # the verdict contradicts its own reason: take the safer reading
+    domain = known["domain"] if known else norm_domain(v.get("domain"))
+    if not domain:
+        out["relationship"] = "unknown"
+        return out
+    rec = known
+    if rec is None:
+        recs = [c for c in map(_cand, cd.identify_domains([domain]).get(domain, [])) if domain in c["all_domains"]]
+        if not recs:
+            return {**out, "relationship": "unknown", "reason": f"{domain} is not a Crustdata company"}
+        rec = max(recs, key=lambda c: name_sim(row["name_clean"], c["name"]))
+    out["record"] = rec
+    if out["relationship"] == "same_company":
+        problem = _evidence_problem(row, rec, domain, evidence)
+        if problem:
+            out.update(relationship="unknown", reason=problem)
+    return out
+
+
+# ---------------------------------------------------------------- decisions
+def _result(row: dict, action: str, reasons: list[str], rec: dict | None = None, sim: float = 0.0, proof: float = 0.0,
+            basis: str = "", domain_proven: bool = False, cands: list[dict] | None = None) -> dict:
+    score = W_DOMAIN * proof + W_NAME * sim
+    return {
+        "row_id": row["row_id"], "vendor_name": row["vendor_name"], "email_or_website": row["email_or_website"],
+        "city": row["city"], "annual_spend_inr": row["annual_spend_inr"],
+        "action": action, "basis": basis, "reasons": reasons,
+        "matched_id": rec["id"] if rec and action == "auto_match" else None,
+        "matched_name": rec["name"] if rec and action == "auto_match" else None,
+        "matched_domain": rec["domain"] if rec and action == "auto_match" else None,
+        "hq_city": None, "confidence": round(score, 2) if rec else 0.0,
+        "crustdata_confidence": rec["crustdata_confidence"] if rec else None,   # logged, not scored
+        "payment_approved": action == "auto_match" and domain_proven,           # "pay only when the domain proves it"
+        "rescued": row.get("rescued", False),
+        "candidates": [_view(c) for c in (cands or [])[:3]],
+        "group_id": _group_key(rec) if rec and action == "auto_match" else None,
+        "_rec": rec, "_sim": sim,
+    }
+
+
+def _from_rescue(row: dict, v: dict, known_proven: bool) -> dict | None:
+    """Auto-match only on 'same_company' with a cited result and a Crustdata-verified domain."""
+    if v["relationship"] == "same_company" and v["record"] and v["evidence"]:
+        rec = v["record"]
+        sim = name_sim(row["name_clean"], rec["name"])
+        why = f'Web search: {v["reason"]} (source: {v["evidence"]["title"][:70]})'
+        head = f'{row["name_clean"]} is the same company as {rec["name"]} ({rec["domain"] or "no domain"})'
+        return _result(row, "auto_match", [head, why], rec, sim, 1.0, "domain_and_web" if known_proven else "web_search",
+                       domain_proven=known_proven, cands=[rec])
+    return None
+
+
+def _decide_with_proof(row: dict, proof: list[dict], rescue_on: bool) -> dict:
+    for c in proof:
+        c["score"] = W_DOMAIN + W_NAME * name_sim(row["name_clean"], c["name"])
+    best = max(proof, key=lambda c: c["score"])
+    sim = name_sim(row["name_clean"], best["name"])
+    reasons = [f'Email domain {row["domain"]} belongs to {best["name"]}']
+    if sim < CONFLICT_SIM:
+        reasons.append(f'But the vendor name "{row["name_clean"]}" does not resemble "{best["name"]}"')
+        if rescue_on:
+            v = rescue(row, best, proof)
+            auto = _from_rescue(row, v, known_proven=True)
+            if auto:
+                auto["reasons"].insert(0, reasons[0])
+                return auto
+            reasons.append(f'Web check: {v["relationship"].replace("_", " ")}' + (f' - {v["reason"]}' if v["reason"] else ""))
+        reasons.append("Name and domain disagree, so a person should confirm")
+        return _result(row, "review", reasons, best, sim, 1.0, "domain_proof", cands=sorted(proof, key=lambda c: -c["score"]))
+    score = W_DOMAIN + W_NAME * sim
+    if score >= AUTO_MIN:
+        reasons.append("Name matches" if sim >= 0.95 else f"Name close to \"{best['name']}\" ({sim:.0%})")
+        return _result(row, "auto_match", reasons, best, sim, 1.0, "domain_proof", True, sorted(proof, key=lambda c: -c["score"]))
+    reasons.append(f'Name only loosely matches "{best["name"]}" ({sim:.0%})')
+    return _result(row, "review", reasons, best, sim, 1.0, "domain_proof", cands=sorted(proof, key=lambda c: -c["score"]))
+
+
+def _name_only_blockers(row: dict, best: dict, pool: list[dict]) -> list[str]:
+    out = []
+    if best["sim"] < NAME_ONLY_SIM:
+        out.append(f'Name similarity {best["sim"]:.0%} is below {NAME_ONLY_SIM:.0%}')
+    if not best["domain"]:
+        out.append("Closest record has no website, so it can't be verified")
+    if is_short(row["name_clean"]):
+        out.append("Name is short or generic")
+    if looks_legal(row["vendor_name"]):
+        out.append("Legal-entity name without a matching domain")
+    rivals = [c for c in pool if c["domain"] and _group_key(c) != _group_key(best)
+              and c["sim"] >= PLAUSIBLE_SIM and c["sim"] >= best["sim"] - CLOSE_SECOND]
+    if rivals:
+        out.append("Close second candidate: " + ", ".join(c["name"] for c in rivals[:3]))
+    if row["domain"]:
+        out.append(f'Email domain {row["domain"]} is not on any company record')
+    return out
+
+
+def _decide_by_name(row: dict, pool: list[dict], rescue_on: bool) -> dict:
+    for c in pool:
+        c["sim"] = name_sim(row["name_clean"], c["name"])
+        c["score"] = W_NAME * c["sim"]
+    pool.sort(key=lambda c: (-c["sim"], c["domain"] is None))
+    best = pool[0] if pool else None
+    plausible = bool(best and best["sim"] >= PLAUSIBLE_SIM)
+    reasons = []
+    if row["free_mail_ignored"]:
+        reasons.append("Free email address ignored (not a company domain)")
+    if row["domain"]:
+        reasons.append(f'Email domain {row["domain"]} is not on any company record')
+    verdict = None
+    if rescue_on and (looks_legal(row["vendor_name"]) or not plausible or row["domain"]):
+        verdict = rescue(row, None, pool)
+        auto = _from_rescue(row, verdict, known_proven=False)
+        if auto:
+            return auto
+        reasons.append(f'Web check: {verdict["relationship"].replace("_", " ")}' + (f' - {verdict["reason"]}' if verdict["reason"] else ""))
+    if not plausible:
+        reasons.append("No company record and no web presence found")
+        return _result(row, "cannot_verify", reasons, None, cands=pool)
+    blockers = _name_only_blockers(row, best, pool)
+    if not blockers:
+        reasons.append(f'Name matches "{best["name"]}" ({best["sim"]:.0%}) but no domain proves it; needs a person\'s approval to pay')
+        return _result(row, "auto_match", reasons, best, best["sim"], 0.0, "name_only", False, pool)
+    if verdict and not best["domain"]:   # rescue failed and the only record has no website: nothing can verify it
+        reasons.append("A record with this name exists but has no website and nothing independent confirms it")
+        return _result(row, "cannot_verify", reasons, best, best["sim"], 0.0, "name_only", cands=pool)
+    reasons += blockers
+    return _result(row, "review", reasons, best, best["sim"], 0.0, "name_only", cands=pool)
+
+
+# ---------------------------------------------------------------- batch
+def resolve(raw_rows: list[dict], rescue_on: bool = True) -> list[dict]:
+    rows = [clean_row(r) for r in raw_rows]
+    hits = cd.identify_domains([r["domain"] for r in rows if r["domain"]], exact_match=True)
+    for r in rows:
+        r["_proof"] = [c for c in map(_cand, hits.get(r["domain"], [])) if r["domain"] and norm_domain(r["domain"]) in c["all_domains"]]
+    todo = [r for r in rows if not r["_proof"]]
+    queries = {}
+    for r in todo:
+        queries[r["name_clean"]] = None
+        brand = " ".join(brand_tokens(r["name_clean"]))     # link legal-entity records to the brand record
+        if brand and brand != r["name_clean"].lower():
+            queries[brand] = None
+    by_name = cd.identify_names(list(queries))
+    seen: dict[str, dict] = defaultdict(dict)        # domain -> {record id: record}, every record Crustdata returned
+    for matches in [*hits.values(), *by_name.values()]:
+        for c in map(_cand, matches):
+            if c["domain"]:
+                seen[c["domain"]][c["id"]] = c
+    results = []
+    for r in rows:
+        if r["_proof"]:
+            results.append(_decide_with_proof(r, r["_proof"], rescue_on))
+        else:
+            pool = [c for q in (r["name_clean"], " ".join(brand_tokens(r["name_clean"]))) for c in map(_cand, by_name.get(q, []))]
+            results.append(_decide_by_name(r, _dedupe(pool), rescue_on))
+    for res in results:
+        if res["_rec"] and res["_rec"]["domain"]:
+            seen[res["_rec"]["domain"]][res["_rec"]["id"]] = res["_rec"]
+        res["_seen"] = seen
+    return results
+
+
+# ---------------------------------------------------------------- groups and summary
+def group(results: list[dict]) -> list[dict]:
+    """Group auto-matched rows by domain (else company id). One canonical record per group; `records_merged` counts every
+    Crustdata record seen with that domain (the matched ones plus duplicates that came back in lookups)."""
+    seen = results[0]["_seen"] if results else {}
+    groups = defaultdict(list)
+    for r in results:
+        if r["action"] == "auto_match":
+            groups[r["group_id"]].append(r)
+    out = []
+    for key, rows in groups.items():
+        records = {r["_rec"]["id"]: r["_rec"] for r in rows}
+        records.update(seen.get(rows[0]["_rec"]["domain"] or "", {}))
+        label = (rows[0]["_rec"]["domain"] or "").split(".")[0]
+        matched_ids = {r["_rec"]["id"] for r in rows}
+        # canonical = a record with a domain that a row actually matched, then the one that looks most like the brand behind
+        # the domain, then the oldest id
+        canon = max(records.values(), key=lambda c: (c["domain"] is not None, c["id"] in matched_ids,
+                                                     name_sim(label, c["name"]) if label else 0, -int(c["id"])))
+        out.append({"group_id": key, "canonical_id": canon["id"], "canonical_name": canon["name"], "domain": canon["domain"],
+                    "records_merged": len(records), "records": [{"id": c["id"], "name": c["name"]} for c in records.values()],
+                    "row_ids": [r["row_id"] for r in rows], "entries": len(rows),
+                    "spend_inr": sum(float(r["annual_spend_inr"] or 0) for r in rows)})
+    return sorted(out, key=lambda g: -g["spend_inr"])
+
+
+def summary(results: list[dict], groups: list[dict]) -> dict:
+    counts = defaultdict(int)
+    for r in results:
+        counts[r["action"]] += 1
+    return {"rows": len(results), **counts, "groups": len(groups),
+            "rows_needing_rescue": sum(r["rescued"] for r in results),
+            "domains_shared_by_multiple_records": sum(g["records_merged"] > 1 for g in groups),
+            "records_merged_away": sum(g["records_merged"] - 1 for g in groups),
+            "approved_for_payment": sum(r["payment_approved"] for r in results)}
+
+
+def _self_check():
+    assert norm_domain("WWW.Swiggy.IN.") == "swiggy.in"
+    assert brand_tokens("Razorpay Software Pvt Ltd") == ["razorpay"]
+    assert brand_tokens("Limited") == ["limited"] or brand_tokens("Limited") == []   # never crash on all-generic names
+    assert name_sim("L&T", "L & T") == 1.0
+    assert name_sim("Delhivry", "Delhivery") > 0.9
+    assert name_sim("Brainbees Solutions", "FirstCry.com (BrainBees Solutions Ltd.)") == 1.0
+    assert name_sim("Swiggy", "Swiggy Instamart") < 0.8
+    assert looks_legal("Foo Pvt Ltd") and looks_legal("FOO LIMITED") and not looks_legal("Foo Bar")
+    assert looks_legal("Foo Bar Technologies") and not looks_legal("Technologies")
+    assert name_sim("Big Basket", "bigbasket") == 1.0
+    assert is_short("TCS") and is_short("Cred") and not is_short("Nykaa") and not is_short("Sorting Hat")
+    print("engine.py self-check OK")
+
+
+if __name__ == "__main__":
+    _self_check()

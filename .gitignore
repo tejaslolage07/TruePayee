@@ -1,0 +1,8 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+# API responses and run state stay on this machine (cached Crustdata data; demo runs from it)
+cache/
+state/
