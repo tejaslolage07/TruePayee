@@ -30,11 +30,17 @@ claude mcp add truepayee -- "$PWD/.venv/bin/python" "$PWD/truepayee/mcp_server.p
 **In Claude, as a custom connector (streamable HTTP through a tunnel):**
 
 ```bash
+scripts/tunnel.sh        # server on port 8790 + the "truepayee" ngrok endpoint (fixed URL); Ctrl-C stops both
+```
+
+The script needs a `truepayee` endpoint in your ngrok config pointing at port 8790. Or run the two parts by hand:
+
+```bash
 ngrok http 8000                                   # note the https hostname it gives you
 .venv/bin/python -m truepayee.mcp_server --http --port 8000 --public-host <that-hostname>
 ```
 
-The server prints the connector URL, `https://<hostname>/mcp/<secret token>`. Add that URL in Claude under
+The script (or the server) prints the connector URL, `https://<hostname>/mcp/<secret token>`. Add that URL in Claude under
 Settings → Connectors → Add custom connector. The secret path is the only guard: anyone with the URL can spend the
 Crustdata credits. Keep it private and stop ngrok after the demo. The token is in `state/mcp_token`; delete that file
 to get a new one.
