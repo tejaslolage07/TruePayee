@@ -343,6 +343,11 @@ def resolve(raw_rows: list[dict], rescue_on: bool = True) -> list[dict]:
 
 
 # ---------------------------------------------------------------- groups, spend roll-up and summary
+def public(r: dict) -> dict:
+    """A result without the engine's internal fields (the form that is saved and returned)."""
+    return {k: v for k, v in r.items() if not k.startswith("_")}
+
+
 def seen_records(results: list[dict]) -> dict[str, list[dict]]:
     """Every Crustdata record the run saw, by domain, in a JSON-friendly form (saved with a batch for regrouping)."""
     seen = results[0]["_seen"] if results and "_seen" in results[0] else {}
@@ -425,6 +430,9 @@ def summary(results: list[dict], groups: list[dict]) -> dict:
             "domains_shared_by_multiple_records": sum(g["records_merged"] > 1 and g["domain"] is not None for g in groups),
             "records_merged_away": sum(g["records_merged"] - 1 for g in groups),
             "approved_for_payment": sum(r["payment_approved"] for r in results),
+            "pending_review": sum(r["action"] == "review" and not r.get("review_status") for r in results),
+            "approved_by_person": sum(r.get("review_status") == "approved" for r in results),
+            "rejected_by_person": sum(r.get("review_status") == "rejected" for r in results),
             "rollup": [g["rollup"] for g in groups]}
 
 

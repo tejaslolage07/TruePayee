@@ -9,7 +9,7 @@ import json
 import sys
 from pathlib import Path
 
-from truepayee.engine import group, resolve, seen_records, summary
+from truepayee.engine import group, public, resolve, seen_records, summary
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUT = ROOT / "data" / "vendors_input.csv"
@@ -18,10 +18,6 @@ INPUT = ROOT / "data" / "vendors_input.csv"
 def load_rows(path: Path = INPUT) -> list[dict]:
     with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
-
-
-def public(r: dict) -> dict:
-    return {k: v for k, v in r.items() if not k.startswith("_")}
 
 
 def run(rescue_on: bool = True) -> dict:
