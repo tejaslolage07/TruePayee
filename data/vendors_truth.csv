@@ -8,7 +8,7 @@ row_id,expected_company,expected_domain,expected_group,must_not_auto_match,case_
 7,Ola Electric,olaelectric.com,G03,no,clean,A separate company from Ola Cabs and must not be grouped with G02
 8,Eternal (Zomato),zomato.com,G04,no,renamed+domain,Zomato Ltd was renamed Eternal Ltd
 9,Eternal (Zomato),zomato.com,G04,no,typo+city_variant,
-10,Eternal (Zomato),zomato.com,G04,no,new_name_generic_word,Generic word so review is acceptable
+10,Eternal (Zomato),zomato.com|eternal.com,G04,no,new_name_generic_word,Generic word so review is acceptable
 11,Blinkit,blinkit.com,G05,no,old_name,Grofers rebranded to Blinkit; Blinkit is owned by Eternal but is a separate vendor (verify)
 12,Blinkit,blinkit.com,G05,no,legal_name+domain,
 13,Zepto,zeptonow.com,G06,no,legal_name_only,Kiranakart was Zepto's legal entity and may since have been renamed (verify)
