@@ -5,7 +5,8 @@ Scoring (PLAN section 8):
       correct auto-match = good, review = acceptable (counts toward the review rate),
       wrong auto-match = failure, cannot_verify = miss
   must_not_auto_match = yes: any auto-match = failure, review or cannot_verify = handled safely
-An auto-match is correct when the expected domain is one of the matched record's domains (primary or alias).
+An auto-match is correct when an expected domain is one of the matched record's domains (primary or alias).
+expected_domain may list several accepted domains separated by "|" (a company with two official sites).
 
     python -m truepayee.evaluate          # prints the report, writes state/eval.json
 """
@@ -28,16 +29,24 @@ def _dom(d: str | None) -> str:
     return (d or "").strip().lower().removeprefix("www.")
 
 
+def expected(t: dict) -> set[str]:
+    return {_dom(d) for d in (t["expected_domain"] or "").split("|") if _dom(d)}
+
+
 def must_not(t: dict) -> bool:
     return t["must_not_auto_match"].strip().lower() == "yes"
 
 
 def matchable(t: dict) -> bool:
-    return not must_not(t) and bool(_dom(t["expected_domain"]))
+    return not must_not(t) and bool(expected(t))
 
 
 def _correct(r: dict, t: dict) -> bool:
-    return _dom(t["expected_domain"]) in {_dom(d) for d in r["matched_domains"]} | {_dom(r["matched_domain"])}
+    return bool(expected(t) & ({_dom(d) for d in r["matched_domains"]} | {_dom(r["matched_domain"])}))
+
+
+def _suggests(cand: dict, t: dict) -> bool:
+    return bool(expected(t) & ({_dom(d) for d in cand.get("domains", [])} | {_dom(cand.get("domain"))}))
 
 
 def outcome(r: dict, t: dict) -> str:
@@ -108,8 +117,25 @@ def evaluate() -> dict:
         "must_not_rows": mn_rows, "must_not_safe": sum(r["outcome"] == "safe" for r in mn_rows),
         "review_rows": sum(r["action"] == "review" for r in rows), "rows": n,
         "matchable_in_review": [r for r in m_rows if r["action"] == "review"],
+        "top_suggestion_correct": sum(bool(r["candidates"]) and _suggests(r["candidates"][0], r["t"])
+                                      for r in m_rows if r["action"] == "review"),
+        "top3_suggestion_correct": sum(any(_suggests(c, r["t"]) for c in r["candidates"][:3])
+                                       for r in m_rows if r["action"] == "review"),
         "matchable_cannot_verify": [r for r in m_rows if r["action"] == "cannot_verify"],
         "groups": group_accuracy(rows),
+    }
+    g = report["groups"]
+    mr = len(report["matchable_in_review"])
+    report["summary"] = {
+        "wrong_auto_matches": len(report["wrong_auto_matches"]),
+        "correct_auto_matches": f'{report["correct_auto_matches"]}/{report["matchable_rows"]}',
+        "must_not_handled_safely": f'{report["must_not_safe"]}/{len(mn_rows)}',
+        "review_rate": f'{report["review_rows"]}/{n}',
+        "matchable_review_top_suggestion_correct": f'{report["top_suggestion_correct"]}/{mr}',
+        "matchable_review_correct_in_top3": f'{report["top3_suggestion_correct"]}/{mr}',
+        "cannot_verify_misses": len(report["matchable_cannot_verify"]),
+        "group_pair_precision": None if g["precision"] is None else round(g["precision"], 2),
+        "group_pair_recall": None if g["recall_matchable"] is None else round(g["recall_matchable"], 2),
     }
     return report
 
@@ -121,6 +147,17 @@ def _row_line(r: dict) -> str:
 
 
 def _print(rep: dict) -> None:
+    s = rep["summary"]
+    print("=" * 100)
+    print("SUMMARY")
+    print(f'  wrong auto-matches ............................ {s["wrong_auto_matches"]}')
+    print(f'  correct auto-matches / matchable rows ......... {s["correct_auto_matches"]}')
+    print(f'  must_not_auto_match rows handled safely ....... {s["must_not_handled_safely"]}')
+    print(f'  review rate ................................... {s["review_rate"]}')
+    print(f'  matchable rows in review: top suggestion right  {s["matchable_review_top_suggestion_correct"]}'
+          f'  (right one in top 3: {s["matchable_review_correct_in_top3"]})')
+    print(f'  cannot_verify misses on matchable rows ........ {s["cannot_verify_misses"]}')
+    print(f'  duplicate groups: pair precision / recall ..... {s["group_pair_precision"]} / {s["group_pair_recall"]}')
     print("=" * 100)
     print(f'WRONG AUTO-MATCHES: {len(rep["wrong_auto_matches"])}')
     for r in rep["wrong_auto_matches"]:
@@ -143,7 +180,9 @@ def _print(rep: dict) -> None:
               f'(of {len(x["rows"])}), spend Rs{x["grouped_spend"]:,.0f} of Rs{x["truth_spend"]:,.0f}')
     print(f'\nMATCHABLE ROWS SENT TO REVIEW: {mr}')
     for r in rep["matchable_in_review"]:
-        print(_row_line(r))
+        top = r["candidates"][0] if r["candidates"] else None
+        hit = "RIGHT" if top and _suggests(top, r["t"]) else "wrong"
+        print(_row_line(r) + (f'   top suggestion: {top["name"]} ({top["domain"]}) [{hit}]' if top else "   no suggestion"))
         for reason in r["reasons"]:
             print(f'      - {reason[:150]}')
         if r.get("web_check"):

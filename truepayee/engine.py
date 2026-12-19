@@ -98,7 +98,8 @@ def _dedupe(cands: list[dict]) -> list[dict]:
 
 
 def _view(c: dict) -> dict:
-    return {"id": c["id"], "name": c["name"], "domain": c["domain"], "score": round(c.get("score", 0), 2)}
+    return {"id": c["id"], "name": c["name"], "domain": c["domain"], "domains": sorted(c["all_domains"]),
+            "score": round(c.get("score", 0), 2)}
 
 
 # ---------------------------------------------------------------- rescue (web search + LLM, then re-verified in Crustdata)
