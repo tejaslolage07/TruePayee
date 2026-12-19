@@ -186,6 +186,7 @@ def _result(row: dict, action: str, reasons: list[str], rec: dict | None = None,
         "matched_id": rec["id"] if rec and action == "auto_match" else None,
         "matched_name": rec["name"] if rec and action == "auto_match" else None,
         "matched_domain": rec["domain"] if rec and action == "auto_match" else None,
+        "matched_domains": sorted(rec["all_domains"]) if rec and action == "auto_match" else [],
         "hq_city": None, "confidence": round(score, 2) if rec else 0.0,
         "crustdata_confidence": rec["crustdata_confidence"] if rec else None,   # logged, not scored
         "payment_approved": action == "auto_match" and domain_proven,           # "pay only when the domain proves it"
