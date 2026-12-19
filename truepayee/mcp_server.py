@@ -45,7 +45,8 @@ server = MCPServer(
 @server.tool(description=(
     "Clean a vendor list. Pass the full CSV text (columns: vendor_name, plus optional email_or_website, city, "
     "annual_spend_inr, row_id). Matches every row to a real company, explains each decision "
-    "(auto_match / review / cannot_verify), finds duplicates and rolls up spend per real company. "
+    "(auto_match / review / cannot_verify), finds duplicates and rolls up spend per real company in three numbers: "
+    "approved for payment, matched but not yet approved, and pending review. "
     "Returns a batch_id to use with resolve_review."))
 def clean_vendor_list(csv_text: str) -> dict:
     return _call(api.clean_vendor_list, csv_text)
@@ -63,7 +64,8 @@ def verify_payee(name: str, email_or_website: str = "", city: str = "") -> dict:
     "A person settles one row of a batch. choice: 'approve' (the top suggestion), a crustdata_company_id from the "
     "row's suggestions, 'domain:<domain>' (e.g. domain:example.com) when the right company isn't suggested - the "
     "domain is checked in Crustdata before anything is approved - or 'reject'. Approving adds the company to the "
-    "approved vendor list and moves the row's spend from pending to confirmed."))
+    "approved vendor list and moves the row's spend to approved for payment. Rows that were auto-matched but not "
+    "approved for payment (name or web evidence only) can be approved the same way."))
 def resolve_review(batch_id: str, row_id: str, choice: str) -> dict:
     return _call(api.resolve_review, batch_id, row_id, choice)
 

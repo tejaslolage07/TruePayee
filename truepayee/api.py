@@ -115,9 +115,10 @@ def _compact(r: dict) -> dict:
 def _overview(batch: dict) -> dict:
     groups = group(batch["results"], batch["seen"])
     s = summary(batch["results"], groups)
-    dupes = [{"company": g["canonical_name"], "domain": g["domain"], "confirmed_rows": g["confirmed_rows"],
-              "pending_rows": g["pending_rows"], "crustdata_records_merged": g["records_merged"]}
-             for g in groups if len(g["confirmed_rows"]) + len(g["pending_rows"]) > 1]
+    dupes = [{"company": g["canonical_name"], "domain": g["domain"], "approved_rows": g["approved_rows"],
+              "matched_rows": g["matched_rows"], "pending_rows": g["pending_rows"],
+              "crustdata_records_merged": g["records_merged"]}
+             for g in groups if len(g["approved_rows"]) + len(g["matched_rows"]) + len(g["pending_rows"]) > 1]
     return {"summary": {k: v for k, v in s.items() if k != "rollup"}, "spend_rollup": s["rollup"],
             "duplicate_groups": dupes, "groups": groups}
 
@@ -221,6 +222,6 @@ def resolve_review(batch_id: str, row_id: str, choice: str) -> dict:
     batch["updated_at"] = _now()
     _write_json(BATCHES / f"{batch_id}.json", batch)
     ov = _overview(batch)
-    line = next((g["rollup"] for g in ov["groups"] if str(row_id) in g["confirmed_rows"]), None)
+    line = next((g["rollup"] for g in ov["groups"] if str(row_id) in g["approved_rows"]), None)
     return {"batch_id": batch_id, "row": _compact(row), "company_spend": line,
             "summary": ov["summary"], "spend_rollup": ov["spend_rollup"]}

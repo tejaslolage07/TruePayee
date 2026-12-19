@@ -35,7 +35,7 @@ if __name__ == "__main__":
         flag = "R" if r["rescued"] else " "
         pay = "$" if r["payment_approved"] else " "
         print(f'{r["row_id"]:>2} {r["vendor_name"][:30]:<30} {r["action"]:<13}{flag}{pay} {r["confidence"]:.2f} {who:<34} {r["reasons"][-1][:95]}')
-    print("\nSPEND BY REAL COMPANY (confirmed, and if you approve the pending suggestions)")
+    print("\nSPEND BY REAL COMPANY (approved for payment / matched but not yet approved / pending review)")
     for line in out["summary"]["rollup"]:
         print("  " + line)
     print("\nSUMMARY", json.dumps({k: v for k, v in out["summary"].items() if k != "rollup"}))
