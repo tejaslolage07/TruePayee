@@ -342,41 +342,90 @@ def resolve(raw_rows: list[dict], rescue_on: bool = True) -> list[dict]:
     return results
 
 
-# ---------------------------------------------------------------- groups and summary
-def group(results: list[dict]) -> list[dict]:
-    """Group auto-matched rows by domain (else company id). One canonical record per group; `records_merged` counts every
-    Crustdata record seen with that domain (the matched ones plus duplicates that came back in lookups)."""
-    seen = results[0]["_seen"] if results else {}
-    groups = defaultdict(list)
+# ---------------------------------------------------------------- groups, spend roll-up and summary
+def seen_records(results: list[dict]) -> dict[str, list[dict]]:
+    """Every Crustdata record the run saw, by domain, in a JSON-friendly form (saved with a batch for regrouping)."""
+    seen = results[0]["_seen"] if results and "_seen" in results[0] else {}
+    return {d: [{"id": c["id"], "name": c["name"], "domain": c["domain"]} for c in recs.values()] for d, recs in seen.items()}
+
+
+def is_confirmed(r: dict) -> bool:
+    return r.get("review_status") != "rejected" and (r["action"] == "auto_match" or r.get("review_status") == "approved")
+
+
+def is_pending(r: dict) -> bool:
+    return r["action"] == "review" and not r.get("review_status") and bool(r.get("candidates"))
+
+
+def inr(x: float) -> str:
+    if x >= 1e7:
+        return f"\u20b9{x / 1e7:.1f}Cr"
+    if x >= 1e5:
+        return f"\u20b9{x / 1e5:.1f}L"
+    return f"\u20b9{x:,.0f}"
+
+
+def _rollup_line(name: str, conf: float, pend: float, n_conf: int, n_pend: int) -> str:
+    sugg = f'{n_pend} suggestion{"s" if n_pend != 1 else ""}'
+    if n_conf and n_pend:
+        return f"{name}: {inr(conf)} confirmed, {inr(conf + pend)} if you approve {sugg}"
+    if n_conf:
+        return f'{name}: {inr(conf)} confirmed ({n_conf} entr{"ies" if n_conf != 1 else "y"})'
+    return f"{name}: nothing confirmed yet, {inr(pend)} if you approve {sugg}"
+
+
+def group(results: list[dict], seen: dict[str, list[dict]] | None = None) -> list[dict]:
+    """Spend roll-up per real company, keyed by domain (else company id).
+    Confirmed = auto-matched or approved by a person. Pending = review rows whose top suggestion is that company.
+    `records_merged` counts every Crustdata record seen with the group's domain. Works on saved (public) rows too."""
+    seen = seen if seen is not None else seen_records(results)
+    groups = defaultdict(lambda: {"confirmed": [], "pending": [], "records": {}})
     for r in results:
-        if r["action"] == "auto_match":
-            groups[r["group_id"]].append(r)
+        if is_confirmed(r) and r.get("matched_id") is not None:
+            rec, bucket = {"id": r["matched_id"], "name": r["matched_name"], "domain": r["matched_domain"]}, "confirmed"
+        elif is_pending(r):
+            c = r["candidates"][0]
+            rec, bucket = {"id": c["id"], "name": c["name"], "domain": c["domain"]}, "pending"
+        else:
+            continue
+        g = groups[rec["domain"] or f'id:{rec["id"]}']
+        g[bucket].append(r)
+        g["records"][rec["id"]] = rec
     out = []
-    for key, rows in groups.items():
-        records = {r["_rec"]["id"]: r["_rec"] for r in rows}
-        records.update(seen.get(rows[0]["_rec"]["domain"] or "", {}))
-        label = (rows[0]["_rec"]["domain"] or "").split(".")[0]
-        matched_ids = {r["_rec"]["id"] for r in rows}
-        # canonical = a record with a domain that a row actually matched, then the one that looks most like the brand behind
-        # the domain, then the oldest id
-        canon = max(records.values(), key=lambda c: (c["domain"] is not None, c["id"] in matched_ids,
+    for key, g in groups.items():
+        records = dict(g["records"])
+        domain = next(iter(records.values()))["domain"]
+        for c in seen.get(domain or "", []):
+            records.setdefault(c["id"], c)
+        label = (domain or "").split(".")[0]
+        confirmed_ids = {r["matched_id"] for r in g["confirmed"]}
+        # canonical = a record a confirmed row matched, then one a row points at, then the one that looks most like
+        # the brand behind the domain, then the oldest id
+        canon = max(records.values(), key=lambda c: (c["domain"] is not None, c["id"] in confirmed_ids, c["id"] in g["records"],
                                                      name_sim(label, c["name"]) if label else 0, -int(c["id"])))
-        out.append({"group_id": key, "canonical_id": canon["id"], "canonical_name": canon["name"], "domain": canon["domain"],
+        conf = sum(float(r["annual_spend_inr"] or 0) for r in g["confirmed"])
+        pend = sum(float(r["annual_spend_inr"] or 0) for r in g["pending"])
+        out.append({"group_id": key, "canonical_id": canon["id"], "canonical_name": canon["name"], "domain": domain,
                     "records_merged": len(records), "records": [{"id": c["id"], "name": c["name"]} for c in records.values()],
-                    "row_ids": [r["row_id"] for r in rows], "entries": len(rows),
-                    "spend_inr": sum(float(r["annual_spend_inr"] or 0) for r in rows)})
-    return sorted(out, key=lambda g: -g["spend_inr"])
+                    "confirmed_rows": [r["row_id"] for r in g["confirmed"]], "pending_rows": [r["row_id"] for r in g["pending"]],
+                    "confirmed_spend_inr": conf, "pending_spend_inr": pend, "spend_if_approved_inr": conf + pend,
+                    "rollup": _rollup_line(canon["name"], conf, pend, len(g["confirmed"]), len(g["pending"]))})
+    return sorted(out, key=lambda g: (-g["confirmed_spend_inr"], -g["spend_if_approved_inr"]))
 
 
 def summary(results: list[dict], groups: list[dict]) -> dict:
     counts = defaultdict(int)
     for r in results:
         counts[r["action"]] += 1
-    return {"rows": len(results), **counts, "groups": len(groups),
+    confirmed = [g for g in groups if g["confirmed_rows"]]
+    return {"rows": len(results), **counts,
+            "real_companies_confirmed": len(confirmed),
+            "pending_only_groups": len(groups) - len(confirmed),
             "rows_needing_rescue": sum(r["rescued"] for r in results),
-            "domains_shared_by_multiple_records": sum(g["records_merged"] > 1 for g in groups),
+            "domains_shared_by_multiple_records": sum(g["records_merged"] > 1 and g["domain"] is not None for g in groups),
             "records_merged_away": sum(g["records_merged"] - 1 for g in groups),
-            "approved_for_payment": sum(r["payment_approved"] for r in results)}
+            "approved_for_payment": sum(r["payment_approved"] for r in results),
+            "rollup": [g["rollup"] for g in groups]}
 
 
 def _self_check():
@@ -390,6 +439,16 @@ def _self_check():
     assert looks_legal("Foo Pvt Ltd") and looks_legal("FOO LIMITED") and not looks_legal("Foo Bar")
     assert looks_legal("Foo Bar Technologies") and not looks_legal("Technologies")
     assert name_sim("Big Basket", "bigbasket") == 1.0
+    assert inr(1230000) == "\u20b912.3L" and inr(38000) == "\u20b938,000" and inr(25_000_000) == "\u20b92.5Cr"
+    rows = [{"row_id": "1", "action": "auto_match", "matched_id": 1, "matched_name": "Acme", "matched_domain": "acme.com",
+             "annual_spend_inr": "100000", "candidates": []},
+            {"row_id": "2", "action": "review", "matched_id": None, "annual_spend_inr": "50000",
+             "candidates": [{"id": 1, "name": "Acme", "domain": "acme.com"}]}]
+    g = group(rows, {"acme.com": [{"id": 9, "name": "Acme Dummy", "domain": "acme.com"}]})
+    assert len(g) == 1 and g[0]["canonical_id"] == 1 and g[0]["records_merged"] == 2, g
+    assert g[0]["rollup"] == "Acme: \u20b91.0L confirmed, \u20b91.5L if you approve 1 suggestion", g[0]["rollup"]
+    rows[1]["review_status"] = "approved"; rows[1].update(matched_id=1, matched_name="Acme", matched_domain="acme.com")
+    assert group(rows, {})[0]["rollup"] == "Acme: \u20b91.5L confirmed (2 entries)"
     assert is_short("TCS") and is_short("Cred") and not is_short("Nykaa") and not is_short("Sorting Hat")
     print("engine.py self-check OK")
 
