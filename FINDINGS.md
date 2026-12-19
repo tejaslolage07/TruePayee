@@ -2,8 +2,6 @@
 
 Domain lookup worked well for most vendors. Four things I ran into:
 
-Each finding shows the requests and responses behind it. Identify calls are `POST https://api.crustdata.com/company/identify` and web searches are `POST https://api.crustdata.com/web/search/live`, both with `Authorization: Bearer <API key>` and `x-api-version: 2025-11-01`. The responses are real (19 Dec 2026), trimmed to the fields that matter: logos, descriptions, social profiles and lower-ranked matches are left out, and each block says which matches it shows.
-
 ## 1. No parent, alias or legal-name link between records
 
 Several records share one primary domain, and nothing marks the main one:
