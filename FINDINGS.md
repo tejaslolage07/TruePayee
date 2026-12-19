@@ -31,7 +31,7 @@ names: ["Bundl Technologies"] (Swiggy's former legal name) → 858599 (bundl.io)
 Swiggy's entity, "Bundl Technologies Private Limited" (6351337), comes second at 0.8. Its website is swiggy.com, but it has no primary domain.
 "RAZORPAY SOFTWARE PRIVATE LIMITED" (11225486) is a record with a Jaipur address. Records like it have no primary domain and aren't linked to the brand record.
 Question: is there a registered-name field, or a link from a legal entity to its brand?
-What I did: web search to resolve legal names, and no automatic match without domain proof.
+What I did: web search to resolve legal names. A match that rests on web evidence alone is labelled auto-matched but is not approved for payment until the vendor's own domain proves it or a person approves it.
 
 4. Web search sometimes returns success: true with zero results, even for well-known names
 
