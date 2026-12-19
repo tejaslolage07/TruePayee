@@ -3,14 +3,20 @@ TruePayee: notes from using company identify (ContextCon Build)
 
 Domain lookup worked well for most vendors. Four things I ran into:
 
-1. Several records share one primary domain
+1. No parent, alias or legal-name link between records
+
+Several records share one primary domain, and nothing marks the main one:
 
 zomato.com: a domain lookup returns only 6162764 "Zomato". Two other records, 19444358 "zomoto" and 14431463 "Zomato Care", came back from a name lookup for "Zomoto" and also have zomato.com as their primary domain.
 The misspelt name also ranks the duplicate above the real company: names: ["Zomoto"] → "zomoto" (19444358) at 1.0, the real Zomato (6162764) at 0.4.
 blinkit.com: a domain lookup returns both 1032602 "Blinkit" and 5713 "grofers" at confidence 1.0.
+A renamed company is split across two domains with no link: Zomato Ltd was renamed Eternal Ltd, but 6162764 "Zomato"
+(zomato.com) and 6775477 "Eternal" (eternal.com) are separate records. Blinkit (1032602), owned by Eternal, has no parent link either.
 Question: why does a domain lookup for blinkit.com return two records, but zomato.com only one, when three records have zomato.com as their primary domain?
 Question: is there a field that marks the main record, or links old-brand and duplicate pages to it?
-What I did: group by primary domain instead of company ID.
+Question: is there a parent, alias or former-name field that would link Eternal to Zomato, or Blinkit to Eternal?
+What I did: group by primary domain instead of company ID. That merges duplicates on one domain, but a renamed company
+with a new domain stays split: approving "Eternal Limited" as eternal.com puts its spend under Eternal, apart from Zomato.
 
 2. A near-domain match at confidence 1.0
 
