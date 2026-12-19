@@ -1,7 +1,7 @@
 
 TruePayee: notes from using company identify (ContextCon Build)
 
-Domain lookup worked well for most vendors. Four things I ran into:
+Domain lookup worked well for most vendors. Five things I ran into:
 
 1. Several records share one primary domain
 
@@ -21,7 +21,16 @@ Question: is zohocorp.com missing from Zoho Corporation's domain list? Should a 
 
 4. Legal entity names can't be looked up
 
-names: ["Bundl Technologies"] (Swiggy's former legal name) → bundl.io at 1.0. [add ID]
-Records like "RAZORPAY SOFTWARE PRIVATE LIMITED" [add ID] have no primary domain and aren't linked to the brand record.
+names: ["Bundl Technologies"] (Swiggy's former legal name) → bundl.io (858599) at 1.0.
+Records like "RAZORPAY SOFTWARE PRIVATE LIMITED" (11225486) have no primary domain and aren't linked to the brand record.
 Question: is there a registered-name field, or a link from a legal entity to its brand?
 What I did: web search to resolve legal names, and no automatic match without domain proof.
+
+5. Web search sometimes returns success: true with zero results, even for well-known names
+
+POST /web/search/live with {"query": ..., "sources": ["web"], "location": "IN"} returned success: true, results: [],
+metadata {"total_results": 0, "empty_pages": [], "failed_pages": []}, 0 credits, for 5 of 28 queries in one run:
+"Hindustan Unilever Limited", "Swiggy Ltd.", "ZOHO", "Ola Electric Mobility Ltd", "Zomoto Pvt Ltd".
+All five returned 6–10 results when retried a few minutes later.
+Question: is this a transient backend miss? Could it come back as an error (or a flag in metadata) instead of an empty success?
+What I did: treat an empty result as "try again", retry up to 3 times, and never cache an empty answer.
