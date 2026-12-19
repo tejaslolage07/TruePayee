@@ -23,7 +23,7 @@ Two ways in, one shared engine:
 ## MCP tools (thin wrappers over the engine; no matching logic inside them)
 
 1. `clean_vendor_list(csv_text)` → per-row action, matched company, confidence, reasons; duplicate groups; spend roll-up per company; summary counts
-2. `verify_payee(name, email_or_website, city)` → company, crustdata_company_id, confidence, reasons, `safe_to_pay: yes | hold`
+2. `verify_payee(name, email_or_website, city)` → company, crustdata_company_id, reasons, `safe_to_pay: yes | hold` (confidence only on a `hold`; `yes` needs the caller's email or website domain to be one of the approved company's domains)
 3. `resolve_review(row_id, choice)` → approve a candidate or reject; updates the approved list (saved to a JSON file)
 
 Transport: stdio first (local testing from Claude Code), then streamable HTTP so it can be exposed through a tunnel and added as a custom connector in Claude. Outputs are compact JSON with short reasons. Never return API keys or raw API responses.

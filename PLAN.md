@@ -35,7 +35,7 @@ Head-office city check using company enrich
 A review queue screen with approve/reject and both candidates shown
 A spend roll-up per real company ("Swiggy: ₹12.3L across 5 entries")
 MCP server with 3 tools (from ~14:30), local first, then as a custom connector in Claude
-Single payee check: verify_payee(name, email_or_website, city) → company, confidence, reasons, safe_to_pay: yes | hold. yes only for a confident match that's on the approved list
+Single payee check: verify_payee(name, email_or_website, city) → company, reasons, safe_to_pay: yes | hold (confidence only on a hold). yes only for a confident match that's on the approved list AND whose domains include the email or website domain the caller gave; a name alone is hold
 
 Stretch (only if done by 3:30)
 
@@ -135,7 +135,7 @@ Claude is the interface. A finance user uploads the CSV in Claude and asks; an A
 
 Tool	Does	Returns
 clean_vendor_list(csv_text)	Runs the whole pipeline on a vendor list	Per-row action, match, confidence, reasons; duplicate groups; spend roll-up; summary counts
-verify_payee(name, email_or_website, city)	Checks one payee	Company, confidence, reasons, safe_to_pay: yes / hold
+verify_payee(name, email_or_website, city)	Checks one payee	Company, reasons, safe_to_pay: yes / hold (confidence only on a hold; yes needs the caller's email or website domain to be one of the approved company's domains)
 resolve_review(batch_id, row_id, choice)	A person settles a review row	Updated row; approved list saved
 Local first: stdio, tested from Claude Code (claude mcp add). This is also the demo fallback.
 Then remote: streamable HTTP on the laptop, exposed through a tunnel (cloudflared or ngrok) as a public https address on port 443, added in Claude as a custom connector. Keep the address private and stop the tunnel after the demo, because anyone with it can spend the Crustdata credits.
